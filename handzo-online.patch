@@ -1,0 +1,1175 @@
+--- a/app.js	2026-12-22 12:49:20.405538838 +0530
++++ b/app.js	2026-12-22 12:49:20.407750428 +0530
+@@ -1,6 +1,6 @@
+ /* ==========================================================================
+    HANDZO — Standalone Vanilla JavaScript Application (ES6+, Zero Build)
+-   Includes Supabase JS v2 CDN Sync, LocalStorage Fallback, WebAudio SFX,
++   Online-only via Supabase (see online.js), WebAudio SFX,
+    60 FPS Canvas Pitch & Spritesheets, 19 SVG Hand Skins, & Full Esports Shell
+    ========================================================================== */
+ (() => {
+@@ -9,7 +9,7 @@
+   // =========================================================================
+   // 1. CONFIGURATION, EXTERNAL VANILLA MODULES & GAME CATALOG
+   // =========================================================================
+-  const StorageMod = window.HandzoStorage;
++  const Online = window.HandzoOnline;
+   const PowersCfg = window.HandzoPowersConfig;
+   const EcoCfg = window.HandzoEconomyConfig;
+   const EcoMod = window.HandzoEconomy;
+@@ -43,10 +43,6 @@
+   const HANDZO_RUNTIME_CFG = (typeof window !== 'undefined' && window.HANDZO_CONFIG) || {};
+   const SUPABASE_URL = typeof HANDZO_RUNTIME_CFG.SUPABASE_URL === 'string' ? HANDZO_RUNTIME_CFG.SUPABASE_URL.trim() : '';
+   const SUPABASE_ANON_KEY = typeof HANDZO_RUNTIME_CFG.SUPABASE_ANON_KEY === 'string' ? HANDZO_RUNTIME_CFG.SUPABASE_ANON_KEY.trim() : '';
+-  const SUPABASE_GUEST_SESSION_KEY = 'handzo_local_guest_session';
+-  const PLAYER_ID_STORAGE_KEY = 'handzo_supabase_player_id';
+-  const STORAGE_KEY = 'floodlight_hand_cricket_v1';
+-  const SESSION_ACCOUNT_KEY = 'floodlight_hand_cricket_session_acc';
+   const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+ 
+   const MATCH_FORMATS = [
+@@ -225,6 +221,8 @@
+     });
+   })();
+ 
++  window.HandzoCatalog = HAND_SKINS; // read by the one-time SQL seed snippet
++
+   const EMBLEM_OPTIONS = [
+     { id: 'crown', label: 'Crown' },
+     { id: 'bolt', label: 'Bolt' },
+@@ -239,7 +237,7 @@
+   const JERSEY_COLORS = ['#38BDF8', '#F59E0B', '#22C55E', '#EF4444', '#8B5CF6', '#EC4899', '#14B8A6', '#F97316'];
+ 
+   // =========================================================================
+-  // Team Auction Constants (100% Offline LocalStorage Mode — Zero Shop Coin Impact)
++  // Team Auction Constants (vs AI; purse is separate from wallet coins)
+   const AUCTION_STORAGE_KEY = 'handzo_auction_v1';
+   const AUCTION_PURSE_START = 1000;
+   const AUCTION_MIN_BASE = 50;
+@@ -414,146 +412,10 @@
+   // =========================================================================
+   // 3. SUPABASE JS V2 CDN CLOUD SYNC (Publishable Anon Key Only + Offline Fallback)
+   // =========================================================================
+-  let cachedCloudPlayerId = null;
+-  let cachedSupabaseClient = null;
+-  let cloudSyncStatus = 'LOCAL_SAVE';
+-
+-  function getOrCreateCloudPlayerId() {
+-    if (cachedCloudPlayerId) return cachedCloudPlayerId;
+-    try {
+-      const existing = window.localStorage.getItem(PLAYER_ID_STORAGE_KEY);
+-      if (existing && existing.trim().length > 0) {
+-        cachedCloudPlayerId = existing.trim();
+-        return cachedCloudPlayerId;
+-      }
+-    } catch (_) {}
+-    const fresh = generateUuidV4();
+-    cachedCloudPlayerId = fresh;
+-    try {
+-      window.localStorage.setItem(PLAYER_ID_STORAGE_KEY, fresh);
+-    } catch (_) {}
+-    return fresh;
+-  }
++  let cloudSyncStatus = 'ONLINE REQUIRED';
+ 
+   function getSupabaseClient() {
+-    if (cachedSupabaseClient) return cachedSupabaseClient;
+-    try {
+-      const cfg = (typeof window !== 'undefined' && window.HANDZO_CONFIG) || {};
+-      const url = typeof cfg.SUPABASE_URL === 'string' ? cfg.SUPABASE_URL.trim() : SUPABASE_URL;
+-      const key = typeof cfg.SUPABASE_ANON_KEY === 'string' ? cfg.SUPABASE_ANON_KEY.trim() : SUPABASE_ANON_KEY;
+-      if (!url || !key) return null;
+-      if (window.supabase && typeof window.supabase.createClient === 'function') {
+-        cachedSupabaseClient = window.supabase.createClient(url, key);
+-        return cachedSupabaseClient;
+-      }
+-    } catch (_) {}
+-    return null;
+-  }
+-
+-  function toNonNegInt(val, fallback) {
+-    const n = typeof val === 'number' ? val : Number(val);
+-    return Number.isFinite(n) ? Math.max(0, Math.floor(n)) : Math.max(0, Math.floor(fallback));
+-  }
+-
+-  async function loadOrCreateCloudProfile(localSnap) {
+-    const playerId = getOrCreateCloudPlayerId();
+-    const client = getSupabaseClient();
+-    if (!client) return { status: 'LOCAL_SAVE', profile: null, playerId };
+-    try {
+-      const sel = await client
+-        .from('player_profiles')
+-        .select('id, coins, streak_count, streak_target, wins, matches, updated_at')
+-        .eq('id', playerId)
+-        .limit(1);
+-      if (sel.error) return { status: 'LOCAL_SAVE', profile: null, playerId };
+-      if (Array.isArray(sel.data) && sel.data.length > 0) {
+-        const raw = sel.data[0];
+-        return {
+-          status: 'CLOUD_SYNCED',
+-          playerId,
+-          profile: {
+-            id: raw.id || playerId,
+-            coins: toNonNegInt(raw.coins, localSnap.coins),
+-            streak_count: toNonNegInt(raw.streak_count, localSnap.streak_count),
+-            streak_target: Math.max(1, toNonNegInt(raw.streak_target, localSnap.streak_target)),
+-            wins: toNonNegInt(raw.wins, localSnap.wins),
+-            matches: toNonNegInt(raw.matches, localSnap.matches),
+-            updated_at: raw.updated_at || new Date().toISOString(),
+-          },
+-        };
+-      }
+-      const newRow = {
+-        id: playerId,
+-        coins: toNonNegInt(localSnap.coins, 0),
+-        streak_count: toNonNegInt(localSnap.streak_count, 0),
+-        streak_target: Math.max(1, toNonNegInt(localSnap.streak_target, 3)),
+-        wins: toNonNegInt(localSnap.wins, 0),
+-        matches: toNonNegInt(localSnap.matches, 0),
+-        updated_at: new Date().toISOString(),
+-      };
+-      const ins = await client.from('player_profiles').insert(newRow);
+-      if (ins.error) return { status: 'LOCAL_SAVE', profile: null, playerId };
+-      return { status: 'CLOUD_SYNCED', profile: newRow, playerId };
+-    } catch (_) {
+-      return { status: 'LOCAL_SAVE', profile: null, playerId };
+-    }
+-  }
+-
+-  async function upsertCloudProfile(snapshot) {
+-    const playerId = getOrCreateCloudPlayerId();
+-    const client = getSupabaseClient();
+-    if (!client) return 'LOCAL_SAVE';
+-    try {
+-      const res = await client.from('player_profiles').upsert(
+-        {
+-          id: playerId,
+-          coins: toNonNegInt(snapshot.coins, 0),
+-          streak_count: toNonNegInt(snapshot.streak_count, 0),
+-          streak_target: Math.max(1, toNonNegInt(snapshot.streak_target, 3)),
+-          wins: toNonNegInt(snapshot.wins, 0),
+-          matches: toNonNegInt(snapshot.matches, 0),
+-          updated_at: new Date().toISOString(),
+-        },
+-        { onConflict: 'id' }
+-      );
+-      return res.error ? 'LOCAL_SAVE' : 'CLOUD_SYNCED';
+-    } catch (_) {
+-      return 'LOCAL_SAVE';
+-    }
+-  }
+-
+-  async function syncMatchEndToCloud(profileSnap, matchData) {
+-    const playerId = getOrCreateCloudPlayerId();
+-    const client = getSupabaseClient();
+-    if (!client) return 'LOCAL_SAVE';
+-    try {
+-      const [pRes, mRes] = await Promise.all([
+-        client.from('player_profiles').upsert(
+-          {
+-            id: playerId,
+-            coins: toNonNegInt(profileSnap.coins, 0),
+-            streak_count: toNonNegInt(profileSnap.streak_count, 0),
+-            streak_target: Math.max(1, toNonNegInt(profileSnap.streak_target, 3)),
+-            wins: toNonNegInt(profileSnap.wins, 0),
+-            matches: toNonNegInt(profileSnap.matches, 0),
+-            updated_at: new Date().toISOString(),
+-          },
+-          { onConflict: 'id' }
+-        ),
+-        client.from('match_results').insert({
+-          player_id: playerId,
+-          rival: matchData.rival,
+-          format: matchData.format,
+-          difficulty: matchData.difficulty,
+-          runs: toNonNegInt(matchData.runs, 0),
+-          won: Boolean(matchData.won),
+-          earned_coins: toNonNegInt(matchData.earned_coins, 0),
+-        }),
+-      ]);
+-      return pRes.error || mRes.error ? 'LOCAL_SAVE' : 'CLOUD_SYNCED';
+-    } catch (_) {
+-      return 'LOCAL_SAVE';
+-    }
++    return Online ? Online.client() : null;
+   }
+ 
+   // =========================================================================
+@@ -1278,14 +1140,7 @@
+   }
+ 
+   function hasCompletedSavedAuction() {
+-    try {
+-      const raw = window.localStorage.getItem(AUCTION_STORAGE_KEY);
+-      if (!raw) return false;
+-      const parsed = JSON.parse(raw);
+-      return Boolean(parsed && parsed.status === 'complete' && Array.isArray(parsed.userSquad) && parsed.userSquad.length >= 5);
+-    } catch (_) {
+-      return false;
+-    }
++    return false;
+   }
+ 
+   function seedStatsFromHistory(rawStats, matchHistory) {
+@@ -1395,134 +1250,14 @@
+     return acc;
+   }
+ 
++  // In-memory only. The server is the source of truth (see online.js).
+   function loadLocalStore() {
+-    const empty = { accounts: {}, teams: {}, activeAccountId: null, rememberLogin: true };
+-    try {
+-      const parsed = StorageMod
+-        ? StorageMod.getJSON(STORAGE_KEY, null)
+-        : (() => {
+-            const raw = window.localStorage.getItem(STORAGE_KEY);
+-            return raw ? JSON.parse(raw) : null;
+-          })();
+-      let sessionAccId = null;
+-      try { sessionAccId = window.sessionStorage.getItem(SESSION_ACCOUNT_KEY); } catch (_) {}
+-      if (!parsed || typeof parsed !== 'object' || !parsed.accounts) return empty;
+-
+-      const freeSkinIds = HAND_SKINS.filter((s) => s.originalPrice === 0).map((s) => s.id);
+-      const teams = {};
+-      if (parsed.teams && typeof parsed.teams === 'object') {
+-        for (const [tid, rec] of Object.entries(parsed.teams)) {
+-          if (rec && rec.teamId && Array.isArray(rec.players)) {
+-            teams[tid] = {
+-              ...rec,
+-              memberAccountIds: Array.isArray(rec.memberAccountIds) ? rec.memberAccountIds : [],
+-              stats: {
+-                matches: (rec.stats && rec.stats.matches) || 0,
+-                wins: (rec.stats && rec.stats.wins) || 0,
+-                losses: (rec.stats && rec.stats.losses) || 0,
+-                ties: (rec.stats && rec.stats.ties) || 0,
+-                totalRuns: (rec.stats && rec.stats.totalRuns) || 0,
+-                totalWickets: (rec.stats && rec.stats.totalWickets) || 0,
+-              },
+-              matchHistory: Array.isArray(rec.matchHistory) ? rec.matchHistory : [],
+-            };
+-          }
+-        }
+-      }
+-
+-      const accounts = {};
+-      for (const [key, rawAcc] of Object.entries(parsed.accounts)) {
+-        if (!rawAcc || !rawAcc.id || !rawAcc.team || !Array.isArray(rawAcc.team.players)) continue;
+-        const acc = normalizeDailyAds({ ...rawAcc });
+-        const mergedUnlocked = Array.from(new Set([...freeSkinIds, ...(Array.isArray(acc.unlockedSkins) ? acc.unlockedSkins : [])]));
+-        const playerId = typeof acc.playerId === 'string' && acc.playerId.trim().length >= 3
+-          ? normalizePlayerId(acc.playerId)
+-          : generateUniquePlayerId(accounts);
+-
+-        let activeTeamId = rawAcc.activeTeamId === undefined ? null : acc.activeTeamId;
+-        if (rawAcc.activeTeamId === undefined || (activeTeamId !== null && !teams[activeTeamId])) {
+-          const rec = createTeamRecord(acc.team, acc.id, teams, acc.stats);
+-          teams[rec.teamId] = rec;
+-          activeTeamId = rec.teamId;
+-        }
+-        const syncedTeam = activeTeamId && teams[activeTeamId] ? teamRecordToCustom(teams[activeTeamId]) : acc.team;
+-        const legacyXp = ((acc.stats && acc.stats.wins) || 0) * 120 + ((acc.stats && acc.stats.ties) || 0) * 65 + ((acc.stats && acc.stats.losses) || 0) * 35 + Math.floor(((acc.stats && acc.stats.totalRuns) || 0) / 2);
+-        const safeStreak = Math.max(0, Math.floor((acc.stats && acc.stats.winStreak) || 0));
+-        const safeTarget = Math.max(1, Math.floor((acc.stats && acc.stats.streakTarget) || (safeStreak >= 3 ? safeStreak + 2 : 3)));
+-
+-        accounts[key] = {
+-          ...acc,
+-          playerId,
+-          passcodeHash: acc.passcodeHash || '',
+-          passcodeSalt: acc.passcodeSalt || '',
+-          silverCoins: Number.isFinite(acc.silverCoins) ? acc.silverCoins : CONFIG.startingSilverCoins,
+-          giftsOpened: Number.isFinite(acc.giftsOpened) ? Math.max(0, Math.floor(acc.giftsOpened)) : 0,
+-          mysteryBoxPity: Number.isFinite(acc.mysteryBoxPity) ? Math.max(0, Math.floor(acc.mysteryBoxPity)) : 0,
+-          crateTokens: Number.isFinite(acc.crateTokens) ? Math.max(0, Math.floor(acc.crateTokens)) : 0,
+-          unlockedSkins: mergedUnlocked,
+-          equippedSkin: mergedUnlocked.includes(acc.equippedSkin) ? acc.equippedSkin : freeSkinIds[0] || 'warm_ivory',
+-          activeTeamId,
+-          team: syncedTeam,
+-          stats: {
+-            matches: (acc.stats && acc.stats.matches) || 0,
+-            wins: (acc.stats && acc.stats.wins) || 0,
+-            losses: (acc.stats && acc.stats.losses) || 0,
+-            ties: (acc.stats && acc.stats.ties) || 0,
+-            totalRuns: (acc.stats && acc.stats.totalRuns) || 0,
+-            totalWickets: (acc.stats && acc.stats.totalWickets) || 0,
+-            highScore: (acc.stats && acc.stats.highScore) || 0,
+-            winStreak: safeStreak,
+-            bestStreak: (acc.stats && acc.stats.bestStreak) || safeStreak,
+-            streakTarget: safeTarget,
+-            ...seedStatsFromHistory(acc.stats, acc.matchHistory),
+-          },
+-          matchHistory: Array.isArray(acc.matchHistory) ? acc.matchHistory : [],
+-          settings: {
+-            fastMode: Boolean(acc.settings && acc.settings.fastMode),
+-            haptics: acc.settings && acc.settings.haptics !== undefined ? Boolean(acc.settings.haptics) : true,
+-            reducedMotion: Boolean(acc.settings && acc.settings.reducedMotion),
+-            soundEnabled: acc.settings && acc.settings.soundEnabled !== undefined ? Boolean(acc.settings.soundEnabled) : true,
+-            musicEnabled: acc.settings && acc.settings.musicEnabled !== undefined ? Boolean(acc.settings.musicEnabled) : true,
+-          },
+-          xp: Number.isFinite(acc.xp) ? acc.xp : legacyXp,
+-          tournament: acc.tournament && Array.isArray(acc.tournament.rounds) && acc.tournament.rounds.length === 3 ? acc.tournament : createFloodlightCup(),
+-          notifications: Array.isArray(acc.notifications) && acc.notifications.length > 0 ? acc.notifications.slice(0, 15) : createDefaultNotifications(),
+-        };
+-      }
+-
+-      const rememberLogin = typeof parsed.rememberLogin === 'boolean' ? parsed.rememberLogin : true;
+-      let activeAccountId = null;
+-      if (sessionAccId && accounts[sessionAccId]) activeAccountId = sessionAccId;
+-      else if (parsed.activeAccountId && accounts[parsed.activeAccountId]) activeAccountId = parsed.activeAccountId;
+-
+-      return { accounts, teams, activeAccountId, rememberLogin };
+-    } catch (_) {
+-      return empty;
+-    }
++    return { accounts: {}, teams: {}, activeAccountId: null, rememberLogin: true };
+   }
+ 
+-  function saveLocalStore(storeObj) {
+-    try {
+-      const payload = {
+-        ...storeObj,
+-        activeAccountId: storeObj.rememberLogin ? storeObj.activeAccountId : null,
+-      };
+-      const ok = StorageMod
+-        ? StorageMod.setJSON(STORAGE_KEY, payload)
+-        : (() => { window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload)); return true; })();
+-      try {
+-        if (storeObj.rememberLogin) {
+-          window.sessionStorage.removeItem(SESSION_ACCOUNT_KEY);
+-        } else if (storeObj.activeAccountId) {
+-          window.sessionStorage.setItem(SESSION_ACCOUNT_KEY, storeObj.activeAccountId);
+-        } else {
+-          window.sessionStorage.removeItem(SESSION_ACCOUNT_KEY);
+-        }
+-      } catch (_) {}
+-      return ok;
+-    } catch (_) {
+-      return false;
+-    }
++  function saveLocalStore() {
++    if (Online) Online.queueSave();
++    return true;
+   }
+ 
+   function pickCpuNumber({ difficulty, cpuIsBatting, playerHistory, runsNeeded, ballsLeft, assistOn, playerPicked }) {
+@@ -1722,16 +1457,6 @@
+     return acc.activeTeamId && store.teams[acc.activeTeamId] ? store.teams[acc.activeTeamId] : null;
+   }
+ 
+-  function buildCloudSnapshot(acc) {
+-    return {
+-      coins: Math.max(0, Math.floor(acc.coins)),
+-      streak_count: Math.max(0, Math.floor(acc.stats.winStreak || 0)),
+-      streak_target: Math.max(1, Math.floor(acc.stats.streakTarget || 3)),
+-      wins: Math.max(0, Math.floor(acc.stats.wins || 0)),
+-      matches: Math.max(0, Math.floor(acc.stats.matches || 0)),
+-    };
+-  }
+-
+   function createMatchPowerState(skinId) {
+     const skin = getSkinById(skinId);
+     const tier = Number(skin.tier || 1);
+@@ -1862,38 +1587,10 @@
+   }
+ 
+   function loadAuctionState() {
+-    try {
+-      const raw = window.localStorage.getItem(AUCTION_STORAGE_KEY);
+-      if (raw) {
+-        const parsed = JSON.parse(raw);
+-        if (
+-          parsed &&
+-          parsed.version === 1 &&
+-          Array.isArray(parsed.pool) &&
+-          parsed.pool.length === 10 &&
+-          parsed.rivalManager &&
+-          Array.isArray(parsed.userSquad) &&
+-          Array.isArray(parsed.aiSquad)
+-        ) {
+-          const acc = getActiveAccount();
+-          const youName = (acc.displayName || 'You').trim().slice(0, 22);
+-          parsed.pool.forEach((p) => { if (p.isUser && youName) p.name = youName; });
+-          parsed.userSquad.forEach((p) => { if (p.isUser && youName) p.name = youName; });
+-          parsed.aiSquad.forEach((p) => { if (p.isUser && youName) p.name = youName; });
+-          return parsed;
+-        }
+-      }
+-    } catch (_) {}
+-    const fresh = createFreshAuctionState();
+-    saveAuctionState(fresh);
+-    return fresh;
++    return createFreshAuctionState();
+   }
+ 
+-  function saveAuctionState(auc) {
+-    try {
+-      window.localStorage.setItem(AUCTION_STORAGE_KEY, JSON.stringify(auc));
+-    } catch (_) {}
+-  }
++  function saveAuctionState() {}
+ 
+   function getAuctionMaxBid(purse, squadLen) {
+     const slotsLeft = Math.max(0, AUCTION_SQUAD_CAP - squadLen);
+@@ -1973,9 +1670,6 @@
+     supabaseAuthStatus: null,
+     supabaseAuthDraft: { email: '' },
+     supabaseUser: null,
+-    supabaseLocalGuest: (() => {
+-      try { return window.sessionStorage.getItem(SUPABASE_GUEST_SESSION_KEY) === '1'; } catch (_) { return false; }
+-    })(),
+     supabaseAuthListenerBound: false,
+     supabaseLastFocusEl: null,
+     pendingBuySkinId: null,
+@@ -2094,6 +1788,7 @@
+   }
+ 
+   function isAuctionActivelyRunning() {
++    if (Online && Online.inRoom()) return false;
+     return (
+       !appState.bootIntroActive &&
+       appState.gameStatus === 'PLAYING' &&
+@@ -2508,20 +2203,9 @@
+       }
+       return { isSignedIn: true, isGuest: false, isRemote: true, label: user.email || 'Cloud Player', badge: 'EMAIL', pillTone: 'pill-emerald' };
+     }
+-    if (appState.supabaseLocalGuest) {
+-      return { isSignedIn: true, isGuest: true, isRemote: false, label: 'Guest (Local Session)', badge: 'LOCAL GUEST', pillTone: 'pill-gold' };
+-    }
+     return null;
+   }
+ 
+-  function setSupabaseGuestFlag(enabled) {
+-    appState.supabaseLocalGuest = Boolean(enabled);
+-    try {
+-      if (enabled) window.sessionStorage.setItem(SUPABASE_GUEST_SESSION_KEY, '1');
+-      else window.sessionStorage.removeItem(SUPABASE_GUEST_SESSION_KEY);
+-    } catch (_) {}
+-  }
+-
+   function setSupabaseAuthStatus(tone, text) {
+     appState.supabaseAuthStatus = text ? { tone, text } : null;
+     const el = document.getElementById('sb-auth-status');
+@@ -2535,56 +2219,85 @@
+     const pill = document.getElementById('cloud-sync-pill');
+     const lbl = document.getElementById('cloud-sync-label');
+     if (!pill || !lbl) return;
+-    const sessionInfo = getSupabaseSessionInfo();
+-    const who = sessionInfo ? ` · ${sessionInfo.label}` : '';
+-    if (status === 'CLOUD_SYNCED') {
+-      pill.className = 'sync-pill sync-cloud sync-pill-btn';
+-      pill.title = `Supabase Cloud Synced${who} · Player ID ${getOrCreateCloudPlayerId()}`;
+-      lbl.textContent = 'CLOUD SYNCED';
+-    } else {
+-      pill.className = 'sync-pill sync-local sync-pill-btn';
+-      pill.title = `Offline fallback active · Saved to browser localStorage${who}`;
+-      lbl.textContent = 'LOCAL SAVE';
+-    }
++    pill.className = `sync-pill ${status === 'CLOUD SYNCED' ? 'sync-cloud' : 'sync-local'} sync-pill-btn`;
++    pill.title = status;
++    lbl.textContent = status;
+   }
+ 
+-  function bindSupabaseAuthListener() {
+-    if (appState.supabaseAuthListenerBound) return;
+-    const client = getSupabaseClient();
+-    if (!client || !client.auth) return;
+-    appState.supabaseAuthListenerBound = true;
+-    try {
+-      if (typeof client.auth.getSession === 'function') {
+-        client.auth.getSession().then((res) => {
+-          const user = res && res.data && res.data.session ? res.data.session.user : null;
+-          if (user) {
+-            appState.supabaseUser = user;
+-            setSupabaseGuestFlag(false);
+-            updateCloudStatusPill('CLOUD_SYNCED');
+-            if (appState.supabaseAuthOpen) renderSupabaseAuthModal();
+-            if (appState.activeTab === 'profile') renderProfile();
+-          }
+-        }).catch(() => {});
+-      }
+-      if (typeof client.auth.onAuthStateChange === 'function') {
+-        client.auth.onAuthStateChange((event, session) => {
+-          try {
+-            const user = session && session.user ? session.user : null;
+-            appState.supabaseUser = user;
+-            if (user) {
+-              setSupabaseGuestFlag(false);
+-              updateCloudStatusPill('CLOUD_SYNCED');
+-            } else if (event === 'SIGNED_OUT') {
+-              updateCloudStatusPill(cloudSyncStatus === 'CLOUD_SYNCED' ? 'LOCAL_SAVE' : cloudSyncStatus);
+-            }
+-            if (appState.supabaseAuthOpen) renderSupabaseAuthModal();
+-            if (appState.activeTab === 'profile') renderProfile();
+-          } catch (_) {}
+-        });
+-      }
+-    } catch (_) {}
++  function requireOnline() {
++    if (Online && Online.ready()) return true;
++    openSupabaseAuthModal();
++    return false;
+   }
+ 
++  // Copy server-owned values over the in-memory account.
++  function applyServerState(state) {
++    const acc = getActiveAccount();
++    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
++    const free = HAND_SKINS.filter((s) => s.originalPrice === 0).map((s) => s.id);
++    acc.coins = state.coins;
++    acc.silverCoins = state.silver;
++    acc.tickets = state.tickets;
++    acc.crateTokens = state.crate_tokens;
++    acc.unlockedSkins = Array.from(new Set([...free, ...state.unlocked_skins]));
++    acc.giftsOpened = state.gifts_opened;
++    acc.mysteryBoxPity = state.pity;
++    acc.dailyAdsDate = getLocalDateKey();
++    acc.dailyAdsUsed = state.ads_date === today ? state.ads_used : 0;
++    acc.stats.wins = state.wins;
++    acc.stats.matches = state.matches;
++    if (!acc.unlockedSkins.includes(acc.equippedSkin)) acc.equippedSkin = free[0];
++  }
++
++  const PROFILE_KEYS = ['displayName', 'equippedSkin', 'xp', 'stats', 'settings', 'tournament', 'matchHistory', 'notifications', 'team', 'activeTeamId'];
++
++  const onlineHooks = {
++    status: updateCloudStatusPill,
++    toast: (msg) => showToast(msg),
++    render: () => renderAll(),
++    open: () => { appState.gameStatus = 'PLAYING'; appState.activeTab = 'auction'; renderAll(); },
++    name: () => getActiveAccount().displayName,
++    tickets: () => getActiveAccount().tickets || 0,
++    money: applyServerState,
++    user: (user) => {
++      appState.supabaseUser = user;
++      if (appState.supabaseAuthOpen) renderSupabaseAuthModal();
++    },
++    load: (state) => {
++      const acc = getActiveAccount();
++      const doc = state.doc || {};
++      PROFILE_KEYS.forEach((k) => { if (doc[k] !== undefined) acc[k] = doc[k]; });
++      if (doc.teams) store.teams = doc.teams;
++      applyServerState(state);
++      appState.shopSelectedSkinId = acc.equippedSkin;
++      appState.supabaseAuthOpen = false;
++      renderSupabaseAuthModal();
++    },
++    snapshot: () => {
++      const acc = getActiveAccount();
++      const doc = { teams: store.teams };
++      PROFILE_KEYS.forEach((k) => { doc[k] = acc[k]; });
++      return doc;
++    },
++    play: (members, myTeam, room) => {
++      const side = (t) => {
++        const captain = t === 'A' ? room.captain_a : room.captain_b;
++        const list = members.filter((m) => m.team === t)
++          .sort((a, b) => Number(b.user_id === captain) - Number(a.user_id === captain))
++          .map((m) => ({ id: m.user_id, name: m.name, careerRuns: 0, careerWickets: 0, careerMatches: 0 }));
++        while (list.length < 5) list.push({ id: `cpu_${t}${list.length}`, name: `CPU ${list.length + 1}`, careerRuns: 0, careerWickets: 0, careerMatches: 0 });
++        return { name: `Team ${t}`, tag: `T${t}`, color: t === 'A' ? '#F5B942' : '#00D4FF', players: list };
++      };
++      const mine = side(myTeam);
++      const theirs = side(myTeam === 'A' ? 'B' : 'A');
++      startNewMatch(appState.auctionMatchFormat, appState.auctionMatchDifficulty, RIVAL_TEAMS[0].id, {
++        isAuctionMatch: true,
++        auctionUserTeam: { ...mine, emblem: 'bolt', captainId: mine.players[0].id },
++        auctionRivalTeam: { ...theirs, id: 'friends', city: 'Friends', emblem: 'shield', handSkinId: 'warm_ivory', roster: theirs.players.map((p) => p.name) },
++      });
++    },
++  };
++
+   function openSupabaseAuthModal() {
+     if (!appState.supabaseAuthOpen) {
+       appState.supabaseLastFocusEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+@@ -2632,7 +2345,7 @@
+     const client = getSupabaseClient();
+     if (!client || !client.auth) {
+       AudioEngine.playError();
+-      setSupabaseAuthStatus('gold', 'Cloud auth is unavailable offline. Your local save remains safe.');
++      setSupabaseAuthStatus('gold', 'ONLINE REQUIRED. Check your connection.');
+       return;
+     }
+ 
+@@ -2666,12 +2379,9 @@
+ 
+       if (sessionUser) {
+         appState.supabaseUser = sessionUser;
+-        setSupabaseGuestFlag(false);
+-        updateCloudStatusPill('CLOUD_SYNCED');
+         AudioEngine.playConfirm();
+         appState.supabaseAuthStatus = { tone: 'emerald', text: `Signed in as ${sessionUser.email || 'Cloud Player'}.` };
+         showToast(`Cloud account signed in: ${sessionUser.email || 'Ready'}`);
+-        pushCloudProfile();
+         renderSupabaseAuthModal();
+         if (appState.activeTab === 'profile') renderProfile();
+         return;
+@@ -2682,7 +2392,7 @@
+     } catch (err) {
+       appState.supabaseAuthBusy = false;
+       AudioEngine.playError();
+-      setSupabaseAuthStatus('crimson', (err && err.message) || 'Network error. Your local save remains safe.');
++      setSupabaseAuthStatus('crimson', (err && err.message) || 'Network error. Check your connection.');
+       renderSupabaseAuthModal();
+     }
+   }
+@@ -2691,7 +2401,7 @@
+     const client = getSupabaseClient();
+     if (!client || !client.auth) {
+       AudioEngine.playError();
+-      setSupabaseAuthStatus('gold', 'Google sign-in unavailable offline. You can play locally or as Guest.');
++      setSupabaseAuthStatus('gold', 'ONLINE REQUIRED. Check your connection.');
+       return;
+     }
+ 
+@@ -2702,7 +2412,7 @@
+     try {
+       const hasHttpOrigin = window.location.origin && window.location.origin !== 'null';
+       const redirectTo = hasHttpOrigin
+-        ? window.location.origin + window.location.pathname
++        ? window.location.origin + window.location.pathname + window.location.search
+         : window.location.href;
+       const res = await client.auth.signInWithOAuth({
+         provider: 'google',
+@@ -2724,100 +2434,21 @@
+ 
+   async function handleSupabaseGuestAuth() {
+     const client = getSupabaseClient();
+-    if (!client || !client.auth || typeof client.auth.signInAnonymously !== 'function') {
+-      setSupabaseGuestFlag(true);
+-      AudioEngine.playConfirm();
+-      appState.supabaseAuthStatus = { tone: 'gold', text: 'Playing as Guest (Local Session). All progress is saved in this browser.' };
+-      showToast('Playing as Guest (Local Session).');
+-      updateCloudStatusPill(cloudSyncStatus);
+-      renderSupabaseAuthModal();
+-      if (appState.activeTab === 'profile') renderProfile();
+-      return;
+-    }
+-
++    if (!client) { setSupabaseAuthStatus('gold', 'ONLINE REQUIRED. Check your connection.'); return; }
+     appState.supabaseAuthBusy = true;
+     renderSupabaseAuthModal();
+     setSupabaseAuthStatus('cyan', 'Starting Guest session...');
+-
+-    try {
+-      const res = await client.auth.signInAnonymously();
+-      appState.supabaseAuthBusy = false;
+-      if (res && !res.error && res.data && res.data.user) {
+-        appState.supabaseUser = res.data.user;
+-        setSupabaseGuestFlag(false);
+-        updateCloudStatusPill('CLOUD_SYNCED');
+-        AudioEngine.playConfirm();
+-        appState.supabaseAuthStatus = { tone: 'emerald', text: 'Signed in as Guest (Anonymous). Local progress preserved.' };
+-        showToast('Signed in as Guest (Anonymous).');
+-        renderSupabaseAuthModal();
+-        if (appState.activeTab === 'profile') renderProfile();
+-        return;
+-      }
+-      setSupabaseGuestFlag(true);
+-      AudioEngine.playConfirm();
+-      appState.supabaseAuthStatus = { tone: 'gold', text: 'Anonymous cloud login unavailable — continuing as Local Guest. All progress stays saved.' };
+-      showToast('Continuing as Guest (Local Session).');
+-      updateCloudStatusPill(cloudSyncStatus);
+-      renderSupabaseAuthModal();
+-      if (appState.activeTab === 'profile') renderProfile();
+-    } catch (_) {
+-      appState.supabaseAuthBusy = false;
+-      setSupabaseGuestFlag(true);
+-      AudioEngine.playConfirm();
+-      appState.supabaseAuthStatus = { tone: 'gold', text: 'Offline — continuing as Local Guest. All progress stays saved.' };
+-      showToast('Offline — playing as Local Guest.');
+-      updateCloudStatusPill(cloudSyncStatus);
+-      renderSupabaseAuthModal();
+-      if (appState.activeTab === 'profile') renderProfile();
+-    }
+-  }
+-
+-  async function handleSupabaseLogout() {
+-    appState.supabaseAuthBusy = true;
+-    renderSupabaseAuthModal();
+-    const client = getSupabaseClient();
+-    try {
+-      if (client && client.auth && appState.supabaseUser) {
+-        await client.auth.signOut();
+-      }
+-    } catch (_) {}
++    const res = await client.auth.signInAnonymously().catch((error) => ({ error }));
+     appState.supabaseAuthBusy = false;
+-    appState.supabaseUser = null;
+-    setSupabaseGuestFlag(false);
+-    AudioEngine.playClick();
+-    appState.supabaseAuthStatus = { tone: 'emerald', text: 'Signed out. Your local save data remains completely intact.' };
+-    showToast('Signed out — local progress kept.');
+-    updateCloudStatusPill('LOCAL_SAVE');
++    if (res.error) appState.supabaseAuthStatus = { tone: 'crimson', text: res.error.message || 'Guest sign-in failed.' };
+     renderSupabaseAuthModal();
+-    if (appState.activeTab === 'profile') renderProfile();
+-  }
+-
+-  function bootstrapCloudSync() {
+-    bindSupabaseAuthListener();
+-    const loadVersion = appState.localMutationVersion;
+-    const snap = buildCloudSnapshot(getActiveAccount());
+-    loadOrCreateCloudProfile(snap).then((res) => {
+-      updateCloudStatusPill(res.status);
+-      if (res.status === 'CLOUD_SYNCED' && res.profile && appState.localMutationVersion === loadVersion) {
+-        const acc = getActiveAccount();
+-        acc.coins = res.profile.coins;
+-        acc.stats.winStreak = res.profile.streak_count;
+-        acc.stats.streakTarget = res.profile.streak_target;
+-        acc.stats.bestStreak = Math.max(acc.stats.bestStreak || 0, res.profile.streak_count);
+-        acc.stats.wins = res.profile.wins;
+-        acc.stats.matches = res.profile.matches;
+-        saveLocalStore(store);
+-        renderAll();
+-      }
+-    });
+   }
+ 
+-  function pushCloudProfile() {
+-    const snap = buildCloudSnapshot(getActiveAccount());
+-    upsertCloudProfile(snap).then((st) => {
+-      updateCloudStatusPill(st);
+-      if (appState.activeTab === 'profile') renderProfile();
+-    });
++  async function handleSupabaseLogout() {
++    const client = getSupabaseClient();
++    if (!client) return;
++    await Online.flush();
++    await client.auth.signOut();
+   }
+ 
+   // =========================================================================
+@@ -2842,6 +2473,7 @@
+   }
+ 
+   function startNewMatch(fmtId, diffId, rivalId, meta) {
++    if (!requireOnline()) return;
+     clearMatchTimers();
+     stopAuctionTimers();
+     AudioEngine.playConfirm();
+@@ -2857,6 +2489,8 @@
+       m.auctionUserTeam = meta.auctionUserTeam;
+       m.auctionRivalTeam = meta.auctionRivalTeam;
+     }
++    m.serverMatch = Online.call('start_match', { p_cup: Boolean(meta && meta.isTournament) })
++      .catch((e) => { showToast(`Match will not be rewarded: ${Online.message(e)}`); return null; });
+     appState.match = m;
+     appState.activeTab = 'play';
+     appState.gameStatus = 'PLAYING';
+@@ -3445,15 +3079,13 @@
+     appState.localMutationVersion += 1;
+     saveLocalStore(store);
+ 
+-    // Non-blocking Supabase sync: upsert player_profiles & insert match_results
+-    syncMatchEndToCloud(buildCloudSnapshot(acc), {
+-      rival: rival.name,
+-      format: fmt.name,
+-      difficulty: diff.name,
+-      runs: pRuns,
+-      won: outcome === 'win',
+-      earned_coins: earnedCoins,
+-    }).then((st) => updateCloudStatusPill(st));
++    // The server grants the real reward and overwrites the optimistic totals above.
++    m.serverMatch.then(async (id) => {
++      if (!id) return;
++      m.serverMatchId = id;
++      applyServerState(await Online.call('finish_match', { p_match: id, p_outcome: outcome }));
++      renderAll();
++    }).catch((e) => showToast(`Reward not saved: ${Online.message(e)}`));
+ 
+     if (outcome === 'win') {
+       AudioEngine.playVictory();
+@@ -3526,6 +3158,7 @@
+   }
+ 
+   async function handleHeaderWatchAd() {
++    if (!requireOnline()) return;
+     const acc = getActiveAccount();
+     const adsLeft = Math.max(0, CONFIG.maxDailyAds - acc.dailyAdsUsed);
+     if (adsLeft <= 0) {
+@@ -3537,10 +3170,7 @@
+     const ok = await showRewardedAd('header_coins');
+     if (ok) {
+       const a = getActiveAccount();
+-      a.coins += CONFIG.watchAdCoins;
+-      a.silverCoins += CONFIG.watchAdSilverCoins;
+-      a.crateTokens = Math.max(0, Math.floor(a.crateTokens || 0)) + 1;
+-      a.dailyAdsUsed += 1;
++      try { applyServerState(await Online.call('claim_ad')); } catch (e) { showToast(Online.message(e)); return; }
+       a.notifications.unshift({
+         id: `n_ad_${Date.now()}`,
+         title: 'Sponsor Break Bonus',
+@@ -3550,9 +3180,7 @@
+         read: false,
+       });
+       a.notifications = a.notifications.slice(0, 15);
+-      appState.localMutationVersion += 1;
+       saveLocalStore(store);
+-      pushCloudProfile();
+       AudioEngine.playCoin();
+       AudioEngine.playPowerup();
+       triggerCanvasFx('coins', '#F5B942', 0);
+@@ -3567,13 +3195,8 @@
+     AudioEngine.playClick();
+     const ok = await showRewardedAd('double_coins');
+     if (ok) {
+-      const a = getActiveAccount();
+-      a.coins += m.baseCoinsEarned;
+-      a.silverCoins += m.baseSilverEarned;
++      try { applyServerState(await Online.call('double_match', { p_match: m.serverMatchId })); } catch (e) { showToast(Online.message(e)); return; }
+       m.doubledCoinsClaimed = true;
+-      appState.localMutationVersion += 1;
+-      saveLocalStore(store);
+-      pushCloudProfile();
+       AudioEngine.playCoin();
+       AudioEngine.playSixStinger();
+       triggerCanvasFx('coins', '#F5B942', 0);
+@@ -4074,7 +3697,7 @@
+     }
+   }
+ 
+-  function openMysteryGiftCrate() {
++  async function openMysteryGiftCrate() {
+     if (appState.mysteryBoxInFlight) return;
+     const acc = getActiveAccount();
+     const cost = EcoCfg ? EcoCfg.MYSTERY_BOX_COST : 150;
+@@ -4096,18 +3719,16 @@
+     appState.mysteryBoxInFlight = true;
+     stopGiftCrateEffects();
+ 
+-    // Decide result & commit coin deduction + skin grant + pity update in ONE atomic save BEFORE animation!
+-    const tx = EcoMod.openMysteryBoxAtomic(acc, HAND_SKINS, () => {
+-      appState.localMutationVersion += 1;
+-      return saveLocalStore(store);
+-    });
+-
+-    if (!tx || !tx.ok || !tx.skin) {
++    // The server rolls, charges and grants in one transaction BEFORE the animation.
++    let tx;
++    try {
++      const res = await Online.call('open_box');
++      applyServerState(res.state);
++      tx = { skin: getSkinById(res.skin_id), isPity: res.is_pity, nextPityCount: res.state.pity, coinsLeft: res.state.coins };
++    } catch (e) {
+       appState.mysteryBoxInFlight = false;
+       AudioEngine.playError();
+-      if (tx && tx.reason === 'all_owned') showToast('All skins owned!');
+-      else if (tx && tx.reason === 'insufficient_funds') showToast(`Need ${cost} Gold Coins!`);
+-      else showToast('Could not save Mystery Box result. Try again.');
++      showToast(Online.message(e));
+       renderAll();
+       return;
+     }
+@@ -4125,7 +3746,6 @@
+     });
+     acc.notifications = acc.notifications.slice(0, 15);
+     saveLocalStore(store);
+-    pushCloudProfile();
+ 
+     const reduced = prefersReducedMotionNow();
+     appState.giftCrateModal = {
+@@ -4835,7 +4455,7 @@
+               <button type="button" class="btn btn-sm btn-dark" data-action="open-auth">${acc.isGuest ? 'Login' : 'Switch'}</button>
+             </div>
+             <div class="notice-bar notice-gold" style="padding:6px 9px;font-size:10px;align-items:center;justify-content:space-between">
+-              <span>Demo localStorage Login · Saved in this browser</span>
++              <span>Cloud Account · Saved online</span>
+               <button type="button" style="text-decoration:underline;font-weight:800;color:#F5B942" data-nav="account_settings">Settings</button>
+             </div>
+           </div>
+@@ -5551,7 +5171,7 @@
+         <span class="pill pill-gold" style="font-size:10px">${appState.auction.status === 'complete' ? '5v5 READY' : `LOT ${appState.auction.currentIndex + 1}/10`}</span>
+       </button>
+       <div class="notice-bar notice-cyan">
+-        <span><strong>Local Browser Only:</strong> Team IDs and invitation codes are stored in this browser's shared <code>localStorage</code> registry so local profiles on this device can create and join teams (not cross-device multiplayer).</span>
++        <span><strong>Online:</strong> Your team is saved to your account. To play with friends, use a Friends Auction room.</span>
+       </div>
+       ${bodyHtml}
+     </div>`;
+@@ -5561,6 +5181,13 @@
+   // 17B. VIEW 4B: TEAM AUCTION (Offline 10-Player Draft vs AI Manager)
+   // =========================================================================
+   function renderAuction() {
++    const view = document.getElementById('view-auction');
++    if (Online && Online.inRoom()) view.innerHTML = '';
++    else renderAiAuction();
++    if (Online) Online.mountRooms(view);
++  }
++
++  function renderAiAuction() {
+     const el = document.getElementById('view-auction');
+     if (!el) return;
+     const acc = getActiveAccount();
+@@ -6047,7 +5674,7 @@
+     const ownedSkins = HAND_SKINS.filter((s) => acc.unlockedSkins.includes(s.id));
+     const adsLeft = Math.max(0, CONFIG.maxDailyAds - acc.dailyAdsUsed);
+     const winRate = acc.stats.matches > 0 ? Math.round((acc.stats.wins / acc.stats.matches) * 100) : 0;
+-    const cloudPid = getOrCreateCloudPlayerId();
++    const cloudPid = Online ? Online.userId() : '';
+ 
+     let bodyHtml = '';
+     if (appState.profileSubTab === 'overview') {
+@@ -6145,8 +5772,8 @@
+         <div class="glass-card">
+           <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px">
+             <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px">
+-              <span class="pill ${cloudSyncStatus === 'CLOUD_SYNCED' ? 'pill-emerald' : 'pill-gold'}">${cloudSyncStatus === 'CLOUD_SYNCED' ? 'CLOUD SYNCED' : 'LOCAL SAVE'}</span>
+-              <span style="font-size:12px;color:#CBD5E1">${cloudSyncStatus === 'CLOUD_SYNCED' ? 'Profile & match results synced with Supabase' : 'Offline fallback active (localStorage)'}</span>
++              <span class="pill ${cloudSyncStatus === 'CLOUD SYNCED' ? 'pill-emerald' : 'pill-gold'}">${cloudSyncStatus}</span>
++              <span style="font-size:12px;color:#CBD5E1">${cloudSyncStatus === 'CLOUD SYNCED' ? 'Profile & match results synced with Supabase' : 'Sign in to play'}</span>
+             </div>
+             <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px">
+               <button type="button" class="btn btn-sm btn-dark" style="min-height:44px" data-action="open-supabase-auth">${sbSession ? 'Cloud Account' : 'Sign In'}</button>
+@@ -6169,8 +5796,6 @@
+           </div>
+         </div>
+ 
+-        <div class="notice-bar notice-gold"><span><strong>Local Demo Account System:</strong> Saved in this browser's <code>localStorage</code> with salted SHA-256 passcode hashes — not production-secure authentication.</span></div>
+-
+         <div class="glass-card">
+           <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px">
+             <h2 class="display-font" style="margin:0;font-size:26px;text-transform:uppercase">Profile Identity &amp; Session</h2>
+@@ -6183,37 +5808,8 @@
+             <label class="field-label" style="flex:1;min-width:180px"><span>Player Display Name</span><input id="profile-display-name-input" class="input-field" type="text" maxlength="22" value="${esc(acc.displayName)}" /></label>
+             <button type="button" class="btn btn-gold" data-action="save-display-name">SAVE NAME</button>
+           </div>
+-          <button type="button" class="toggle-row" data-action="toggle-remember">
+-            <div><div style="font-size:13px;font-weight:800">Remember Login</div><div style="font-size:11px;color:#94A3B8">${store.rememberLogin ? 'Persisted in localStorage across restarts.' : 'Stored in sessionStorage (this tab only).'}</div></div>
+-            <span class="pill ${store.rememberLogin ? 'pill-emerald' : ''}">${store.rememberLogin ? 'ON' : 'OFF'}</span>
+-          </button>
+         </div>
+ 
+-        ${acc.isGuest ? `<form id="upgrade-guest-form" class="glass-card" style="border:2px solid rgba(245,185,66,0.5)">
+-          <h3 class="display-font text-gold" style="margin:0;font-size:26px;text-transform:uppercase">Upgrade Guest to Local Account</h3>
+-          <div style="font-size:12px;color:#CBD5E1">Preserves 100% of your coins (${acc.coins}G / ${acc.silverCoins}S), skins (${ownedSkins.length}), team, stats, and match history!</div>
+-          <div class="grid-2">
+-            <label class="field-label"><span>New Username *</span><input class="input-field" name="username" required maxlength="18" placeholder="striker99" /></label>
+-            <label class="field-label"><span>Unique Player ID *</span><input class="input-field mono text-gold" name="playerId" required maxlength="14" value="${esc(acc.playerId)}" /></label>
+-          </div>
+-          <label class="field-label"><span>Display Name</span><input class="input-field" name="displayName" maxlength="22" value="${esc(acc.displayName)}" /></label>
+-          <div class="grid-2">
+-            <label class="field-label"><span>Passcode (4+ chars) *</span><input class="input-field" type="password" name="passcode" required maxlength="24" placeholder="••••" /></label>
+-            <label class="field-label"><span>Confirm Passcode *</span><input class="input-field" type="password" name="confirmPasscode" required maxlength="24" placeholder="••••" /></label>
+-          </div>
+-          <div id="upgrade-guest-msg"></div>
+-          <button type="submit" class="btn btn-emerald full-width">UPGRADE GUEST &amp; KEEP ALL PROGRESS</button>
+-        </form>` : `<form id="change-passcode-form" class="glass-card">
+-          <h3 class="display-font" style="margin:0;font-size:24px;text-transform:uppercase">Change Local Passcode</h3>
+-          <div class="grid-3">
+-            <label class="field-label"><span>Current Passcode</span><input class="input-field" type="password" name="oldPass" required maxlength="24" /></label>
+-            <label class="field-label"><span>New Passcode (4+)</span><input class="input-field" type="password" name="newPass" required maxlength="24" /></label>
+-            <label class="field-label"><span>Confirm New</span><input class="input-field" type="password" name="confirmNew" required maxlength="24" /></label>
+-          </div>
+-          <div id="change-pass-msg"></div>
+-          <button type="submit" class="btn btn-cyan" style="align-self:flex-start">UPDATE PASSCODE</button>
+-        </form>`}
+-
+         <div class="glass-card">
+           <h3 class="display-font" style="margin:0;font-size:24px;text-transform:uppercase">Audio, BGM &amp; Match Preferences</h3>
+           <div class="grid-2">
+@@ -6365,9 +5961,6 @@
+         </div>
+         <button type="button" class="modal-close-btn" data-action="close-auth" aria-label="Close">&times;</button>
+       </div>
+-      <div class="notice-bar notice-gold" style="font-size:11px">
+-        <span><strong>Local Demo Account System:</strong> Accounts &amp; salted SHA-256 passcode hashes are saved only in this browser's <code>localStorage</code> — not production-secure authentication.</span>
+-      </div>
+       <div class="sub-tab-bar cols-2">
+         <button type="button" class="sub-tab-btn ${!isReg ? 'active' : ''}" data-action="auth-mode" data-val="login">Login</button>
+         <button type="button" class="sub-tab-btn ${isReg ? 'active' : ''}" data-action="auth-mode" data-val="register">Register</button>
+@@ -6441,8 +6034,8 @@
+             <span class="pill ${esc(sessionInfo.pillTone)}">${esc(sessionInfo.badge)}</span>
+           </div>
+           <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px">
+-            <span class="pill ${cloudSyncStatus === 'CLOUD_SYNCED' ? 'pill-emerald' : 'pill-gold'}" style="font-size:10px">${cloudSyncStatus === 'CLOUD_SYNCED' ? 'CLOUD SYNCED' : 'LOCAL SAVE'}</span>
+-            <span style="font-size:11px;color:#CBD5E1">Logging out keeps all local progress intact.</span>
++            <span class="pill ${cloudSyncStatus === 'CLOUD SYNCED' ? 'pill-emerald' : 'pill-gold'}" style="font-size:10px">${cloudSyncStatus}</span>
++            <span style="font-size:11px;color:#CBD5E1">Progress is saved to your account.</span>
+           </div>
+         </div>
+         <div id="sb-auth-status" class="sb-auth-status" aria-live="polite" aria-atomic="true">${statusHtml}</div>
+@@ -6457,7 +6050,7 @@
+       <div class="modal-head-row">
+         <div>
+           <h2 id="sb-auth-title" class="display-font" style="margin:0;font-size:28px;text-transform:uppercase;line-height:1">Cloud Account</h2>
+-          <div style="font-size:10px;font-weight:800;letter-spacing:0.12em;color:#F5B942;text-transform:uppercase">Optional Supabase Auth</div>
++          <div style="font-size:10px;font-weight:800;letter-spacing:0.12em;color:#F5B942;text-transform:uppercase">Sign-in required</div>
+         </div>
+         <button type="button" class="modal-close-btn" data-action="close-supabase-auth" aria-label="Close Cloud Account">&times;</button>
+       </div>
+@@ -6807,6 +6400,7 @@
+     // Top bar & static modal controls
+     document.getElementById('btn-start-play').addEventListener('click', () => {
+       AudioEngine.playConfirm();
++      if (!requireOnline()) return;
+       appState.gameStatus = 'PLAYING';
+       appState.activeTab = 'dashboard';
+       if (window.PlaygroundSDK && typeof window.PlaygroundSDK.startGame === 'function') {
+@@ -6816,9 +6410,7 @@
+     });
+     document.getElementById('btn-start-auth').addEventListener('click', () => {
+       AudioEngine.playClick();
+-      appState.authOpen = true;
+-      appState.authError = null;
+-      renderAuthModal();
++      openSupabaseAuthModal();
+     });
+     document.getElementById('btn-start-help').addEventListener('click', () => {
+       AudioEngine.playClick();
+@@ -6957,6 +6549,9 @@
+       const target = e.target.closest('[data-nav], [data-mnav], [data-action]');
+       if (!target) return;
+ 
++      const safe = /^(open-supabase-auth|close-|sb-|ad-cancel|copy-text)/.test(target.getAttribute('data-action') || '');
++      if (!safe && !requireOnline()) return;
++
+       const nav = target.getAttribute('data-nav');
+       if (nav) { navigateTo(nav); return; }
+ 
+@@ -7058,27 +6653,19 @@
+       }
+       else if (action === 'confirm-buy-skin') {
+         const skin = getSkinById(val);
+-        const tx = EcoMod.purchaseSkinAtomic(acc, skin, () => {
+-          appState.localMutationVersion += 1;
+-          return saveLocalStore(store);
+-        });
+-        if (!tx.ok) {
++        appState.pendingBuySkinId = null;
++        renderSkinBuyModal();
++        try {
++          applyServerState(await Online.call('buy_skin', { p_skin: skin.id }));
++        } catch (e) {
+           AudioEngine.playError();
+-          if (tx.reason === 'already_owned') showToast('Already owned!');
+-          else if (tx.reason === 'win_locked') showToast(`Locked! Reach ${tx.check.winReq} wins (${tx.check.wins}/${tx.check.winReq}).`);
+-          else if (tx.reason === 'insufficient_funds') showToast('Insufficient balance!');
+-          else showToast('Could not save purchase. Please retry.');
+-          appState.pendingBuySkinId = null;
+-          renderSkinBuyModal();
+-          renderAll();
++          showToast(Online.message(e));
+           return;
+         }
+         const tm = getSkinTierMeta(skin);
+         acc.notifications.unshift({ id: `n_sk_${Date.now()}`, title: `Unlocked ${skin.name}`, detail: `${tm.label} · ${skin.power ? skin.power.name : ''} added to My Skins.`, createdAt: new Date().toISOString(), tone: 'gold', read: false });
+         acc.notifications = acc.notifications.slice(0, 15);
+         saveLocalStore(store);
+-        if (tx.currency === 'gold') pushCloudProfile();
+-        appState.pendingBuySkinId = null;
+         AudioEngine.playCoin();
+         AudioEngine.playPowerup();
+         triggerCanvasFx('coins', tm.color, 0);
+@@ -7104,6 +6691,7 @@
+         AudioEngine.playConfirm();
+         acc.tournament = createFloodlightCup(appState.cupNewFormat, appState.cupNewDifficulty, acc.tournament.cupsWon || 0);
+         saveLocalStore(store);
++        Online.call('reset_cup').catch((e) => showToast(Online.message(e)));
+         showToast('Fresh 3-round Floodlight Knockout Cup drawn!');
+         renderAll();
+       }
+@@ -7192,11 +6780,7 @@
+       }
+       else if (action === 'sync-cloud-now') {
+         AudioEngine.playClick();
+-        upsertCloudProfile(buildCloudSnapshot(acc)).then((st) => {
+-          updateCloudStatusPill(st);
+-          showToast(st === 'CLOUD_SYNCED' ? 'Cloud profile synced with Supabase!' : 'Offline — saved locally to browser storage.');
+-          renderProfile();
+-        });
++        Online.flush().then(() => renderProfile());
+       }
+       else if (action === 'open-supabase-auth') { AudioEngine.playClick(); openSupabaseAuthModal(); }
+       else if (action === 'close-supabase-auth') { AudioEngine.playClick(); closeSupabaseAuthModal(); }
+@@ -7211,37 +6795,12 @@
+       else if (action === 'sb-google-auth') { AudioEngine.playClick(); void handleSupabaseGoogleAuth(); }
+       else if (action === 'sb-guest-auth') { AudioEngine.playClick(); void handleSupabaseGuestAuth(); }
+       else if (action === 'sb-logout') { AudioEngine.playClick(); void handleSupabaseLogout(); }
+-      else if (action === 'open-auth') { AudioEngine.playClick(); appState.authOpen = true; appState.authError = null; renderAuthModal(); }
++      else if (action === 'open-auth') { AudioEngine.playClick(); openSupabaseAuthModal(); }
+       else if (action === 'close-auth') { AudioEngine.playClick(); appState.authOpen = false; renderAuthModal(); }
+       else if (action === 'auth-mode') { AudioEngine.playClick(); appState.authMode = val; appState.authError = null; renderAuthModal(); }
+       else if (action === 'fill-auth-user') { AudioEngine.playClick(); appState.authDraft.identifier = val; appState.authError = null; renderAuthModal(); }
+-      else if (action === 'play-guest') {
+-        AudioEngine.playConfirm();
+-        if (!store.accounts.guest_local) {
+-          const tRec = createTeamRecord(createDefaultTeam(), 'guest_local', store.teams);
+-          store.teams[tRec.teamId] = tRec;
+-          store.accounts.guest_local = createAccount({ username: 'guest', displayName: 'Night Striker', isGuest: true, existingAccounts: store.accounts, activeTeamId: tRec.teamId, team: teamRecordToCustom(tRec) });
+-        }
+-        store.activeAccountId = 'guest_local';
+-        saveLocalStore(store);
+-        appState.authOpen = false;
+-        showToast('Signed in as Guest.');
+-        renderAll();
+-      }
+-      else if (action === 'logout') {
+-        AudioEngine.playClick();
+-        try { window.sessionStorage.removeItem(SESSION_ACCOUNT_KEY); } catch (_) {}
+-        if (!store.accounts.guest_local) {
+-          const tRec = createTeamRecord(createDefaultTeam(), 'guest_local', store.teams);
+-          store.teams[tRec.teamId] = tRec;
+-          store.accounts.guest_local = createAccount({ username: 'guest', displayName: 'Night Striker', isGuest: true, existingAccounts: store.accounts, activeTeamId: tRec.teamId, team: teamRecordToCustom(tRec) });
+-        }
+-        store.activeAccountId = 'guest_local';
+-        saveLocalStore(store);
+-        appState.authOpen = true;
+-        showToast('Logged out — sign in or continue as Guest.');
+-        renderAll();
+-      }
++      else if (action === 'play-guest') void handleSupabaseGuestAuth();
++      else if (action === 'logout') void handleSupabaseLogout();
+       // Team Hub Actions
+       else if (action === 'team-sub') { AudioEngine.playClick(); appState.teamSubTab = val; renderAll(); }
+       else if (action === 'team-color' || action === 'team-emblem' || action === 'team-captain' || action === 'team-move' || action === 'team-remove-player' || action === 'team-add-player') {
+@@ -7395,6 +6954,10 @@
+         return;
+       }
+ 
++      // Local accounts no longer exist; only team creation stays.
++      if (form.id !== 'create-team-form') { openSupabaseAuthModal(); return; }
++      if (!requireOnline()) return;
++
+       if (form.id === 'auth-form') {
+         const remember = form.querySelector('[name="remember"]').checked;
+         appState.authDraft.remember = remember;
+@@ -7513,7 +7076,7 @@
+         saveLocalStore(store);
+         AudioEngine.playConfirm();
+         form.reset();
+-        if (msgEl) msgEl.innerHTML = '<div class="notice-bar notice-emerald">Passcode updated &amp; securely re-hashed in localStorage.</div>';
++        if (msgEl) msgEl.innerHTML = '<div class="notice-bar notice-emerald">Passcode updated.</div>';
+         showToast('Local passcode updated!');
+       }
+     });
+@@ -7565,7 +7128,8 @@
+     renderAll();
+     startCanvasLoop();
+     initBootIntro();
+-    bootstrapCloudSync();
++    if (Online) Online.init(onlineHooks);
++    else updateCloudStatusPill('ONLINE REQUIRED');
+   }
+ 
+   if (document.readyState === 'loading') {
+--- a/index.html	2026-12-22 12:49:20.406366837 +0530
++++ b/index.html	2026-12-22 12:49:20.407875344 +0530
+@@ -15,6 +15,7 @@
+   <script defer src="./powers.config.js"></script>
+   <script defer src="./economy.config.js"></script>
+   <script defer src="./economy.js"></script>
++  <script defer src="./online.js"></script>
+   <script defer src="./app.js"></script>
+ </head>
+ <body>
+@@ -104,9 +105,9 @@
+         </div>
+ 
+         <div class="hud-group hud-right">
+-          <button type="button" id="cloud-sync-pill" class="sync-pill sync-local sync-pill-btn" data-action="open-supabase-auth" aria-label="Open Cloud Account" title="Offline fallback active · Tap to open Cloud Account">
++          <button type="button" id="cloud-sync-pill" class="sync-pill sync-local sync-pill-btn" data-action="open-supabase-auth" aria-label="Open Cloud Account" title="Online required · Tap to sign in">
+             <span class="sync-dot"></span>
+-            <span id="cloud-sync-label">LOCAL SAVE</span>
++            <span id="cloud-sync-label">ONLINE REQUIRED</span>
+           </button>
+ 
+           <div id="hud-gold-chip" class="coin-chip coin-gold" title="Gold Coins">

@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#07090F" />
+  <title>HANDZO</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@700;800;900&family=Figtree:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script defer src="./config.js"></script>
+  <script defer src="./storage.js"></script>
+  <script defer src="./powers.config.js"></script>
+  <script defer src="./economy.config.js"></script>
+  <script defer src="./economy.js"></script>
+  <script defer src="./online.js"></script>
+  <script defer src="./app.js"></script>
+</head>
+<body>
+  <!-- Screen-reader live match announcer -->
+  <div id="live-announcer" class="sr-only" aria-live="polite" aria-atomic="true">
+    Welcome to HANDZO Hand Cricket.
+  </div>
+
+  <!-- Background Night-Match Audio Element -->
+  <audio id="bgm-audio" src="./assets/audio/bgm_night_match.mp3" loop preload="auto"></audio>
+
+  <!-- ====================================================================== -->
+  <!-- ROOT APPLICATION SHELL                                                 -->
+  <!-- ====================================================================== -->
+  <div id="app-shell" class="app-shell">
+
+    <!-- DESKTOP / TABLET LEFT SIDEBAR (>= 768px) -->
+    <aside id="desktop-sidebar" class="sidebar" aria-label="Primary esports sidebar navigation">
+      <button type="button" class="brand-btn" data-nav="dashboard">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="34" height="34" viewBox="0 0 40 40" fill="none">
+            <defs>
+              <linearGradient id="handzoShieldGrad" x1="4" y1="4" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#00D4FF" />
+                <stop offset="55%" stop-color="#0284C7" />
+                <stop offset="100%" stop-color="#F5B942" />
+              </linearGradient>
+            </defs>
+            <path d="M20 3L34 8.5V19.5C34 27.8 27.6 34.4 20 37C12.4 34.4 6 27.8 6 19.5V8.5L20 3Z" fill="#0F1624" stroke="url(#handzoShieldGrad)" stroke-width="2.5" />
+            <path d="M22.5 10L13.5 21.5H19.5L17.5 30L26.5 18.5H20.5L22.5 10Z" fill="#F5B942" stroke="#07090F" stroke-width="1" stroke-linejoin="round" />
+          </svg>
+        </span>
+        <span class="brand-text">
+          <span class="brand-title display-font">HANDZO</span>
+          <span class="brand-sub">HAND CRICKET</span>
+        </span>
+      </button>
+
+      <!-- Player Rank Badge -->
+      <div id="sidebar-rank-card" class="rank-card"></div>
+
+      <!-- 11-Item Functional Sidebar Navigation -->
+      <nav id="sidebar-nav" class="sidebar-nav" aria-label="Esports menu"></nav>
+
+      <!-- Bottom Sidebar About Entry (>= 48px tap target, always visible above XP bar) -->
+      <button type="button" id="sidebar-about-btn" class="snav-item sidebar-about-btn" data-nav="about" aria-label="About HANDZO">
+        <span class="snav-left">
+          <svg class="snav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="10" />
+            <line x1="12" y1="16" x2="12" y2="12" />
+            <line x1="12" y1="8" x2="12.01" y2="8" />
+          </svg>
+          <span class="snav-label">About</span>
+        </span>
+        <span class="snav-badge about-ver-badge">v1.0</span>
+      </button>
+
+      <!-- Bottom XP / Level Progress Bar -->
+      <div id="sidebar-xp-card" class="xp-card"></div>
+    </aside>
+
+    <!-- RIGHT MAIN COLUMN -->
+    <div class="main-column">
+
+      <!-- TOP HUD HEADER BAR (Zero horizontal overflow on 360px portrait) -->
+      <header id="top-hud" class="top-hud">
+        <div class="hud-group hud-left">
+          <button type="button" class="mobile-brand-btn" data-nav="dashboard" aria-label="Go to Dashboard">
+            <svg width="17" height="17" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+              <path d="M20 3L34 8.5V19.5C34 27.8 27.6 34.4 20 37C12.4 34.4 6 27.8 6 19.5V8.5L20 3Z" fill="#0F1624" stroke="#00D4FF" stroke-width="2.8" />
+              <path d="M22.5 10L13.5 21.5H19.5L17.5 30L26.5 18.5H20.5L22.5 10Z" fill="#F5B942" />
+            </svg>
+            <span class="display-font">HANDZO</span>
+          </button>
+
+          <button type="button" id="mobile-search-toggle" class="icon-chip mobile-only" aria-label="Toggle search">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7" /><line x1="20" y1="20" x2="16.2" y2="16.2" /></svg>
+          </button>
+
+          <div class="search-box desktop-only">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><line x1="20" y1="20" x2="16.2" y2="16.2" /></svg>
+            <input type="text" id="desktop-search-input" placeholder="Search skins, rivals, views..." aria-label="Search skins, rivals, or views" autocomplete="off" />
+            <button type="button" id="desktop-search-clear" class="search-clear hidden" aria-label="Clear search">&times;</button>
+          </div>
+
+          <div id="hud-live-score" class="live-score-pill hidden"></div>
+        </div>
+
+        <div class="hud-group hud-right">
+          <button type="button" id="cloud-sync-pill" class="sync-pill sync-local sync-pill-btn" data-action="open-supabase-auth" aria-label="Open Cloud Account" title="Online required · Tap to sign in">
+            <span class="sync-dot"></span>
+            <span id="cloud-sync-label">ONLINE REQUIRED</span>
+          </button>
+
+          <div id="hud-gold-chip" class="coin-chip coin-gold" title="Gold Coins">
+            <span class="coin-dot gold-dot"></span>
+            <span id="hud-gold-val">100</span>
+            <span class="coin-suffix hide-xs">G</span>
+          </div>
+
+          <div id="hud-silver-chip" class="coin-chip coin-silver" title="Silver Coins">
+            <span class="coin-dot silver-dot"></span>
+            <span id="hud-silver-val">150</span>
+            <span class="coin-suffix hide-xs">S</span>
+          </div>
+
+          <button type="button" id="hud-watch-ad-btn" class="ad-bonus-btn" aria-label="Watch ad for coins">
+            <span class="plus-glyph">+</span>
+            <span class="hide-xs">Ad</span>
+            <span id="hud-ad-limit" class="ad-limit-badge">5/5</span>
+          </button>
+
+          <button type="button" id="hud-notif-btn" class="icon-chip notif-btn" aria-label="Notifications">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.73 21a2 2 0 0 1-3.46 0" /></svg>
+            <span id="hud-notif-count" class="notif-badge hidden">0</span>
+          </button>
+
+          <button type="button" id="hud-menu-btn" class="menu-btn" aria-label="Open Game Menu">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6" /><line x1="3" y1="12" x2="21" y2="12" /><line x1="3" y1="18" x2="21" y2="18" /></svg>
+            <span class="menu-label">Menu</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- COLLAPSIBLE MOBILE SEARCH BAR -->
+      <div id="mobile-search-bar" class="mobile-search-bar hidden">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#00D4FF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7" /><line x1="20" y1="20" x2="16.2" y2="16.2" /></svg>
+        <input type="text" id="mobile-search-input" placeholder="Search skins, rivals, tournaments..." aria-label="Mobile search" autocomplete="off" />
+        <button type="button" id="mobile-search-close" class="search-clear" aria-label="Close search">&times;</button>
+      </div>
+
+      <!-- LIVE SEARCH POPOVER -->
+      <div id="search-popover" class="floating-popover search-popover hidden" role="listbox" aria-label="Search results"></div>
+
+      <!-- NOTIFICATION POPOVER -->
+      <div id="notif-popover" class="floating-popover notif-popover hidden" role="dialog" aria-label="Local Activity Feed"></div>
+
+      <!-- TOAST NOTIFICATION -->
+      <div id="toast-banner" class="toast-banner hidden" role="status"></div>
+
+      <!-- MAIN WORKSPACE STAGE -->
+      <main id="workspace-stage" class="workspace-stage">
+        <!-- Persistent Top-Down Floodlight Pitch Canvas -->
+        <div id="canvas-layer" class="canvas-layer">
+          <canvas id="pitch-canvas" width="1376" height="768"></canvas>
+        </div>
+
+        <!-- View Containers (rendered dynamically by app.js) -->
+        <section id="view-dashboard" class="view-pane" aria-label="Lobby Dashboard"></section>
+        <section id="view-play" class="view-pane view-play hidden" aria-label="Play Arena"></section>
+        <section id="view-shop" class="view-pane hidden" aria-label="Skin Shop and My Skins"></section>
+        <section id="view-team" class="view-pane hidden" aria-label="Team Hub"></section>
+        <section id="view-auction" class="view-pane hidden" aria-label="Team Auction"></section>
+        <section id="view-tournaments" class="view-pane hidden" aria-label="Tournaments"></section>
+        <section id="view-rankings" class="view-pane hidden" aria-label="Rankings"></section>
+        <section id="view-profile" class="view-pane hidden" aria-label="Player Profile and Account Settings"></section>
+        <section id="view-about" class="view-pane hidden" aria-label="About HANDZO"></section>
+      </main>
+
+      <!-- MOBILE 5-TAB BOTTOM NAVIGATION BAR (< 768px) -->
+      <nav id="mobile-bottom-nav" class="mobile-bottom-nav" aria-label="Mobile navigation">
+        <button type="button" class="mnav-btn active" data-mnav="dashboard">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z" /></svg>
+          <span>Home</span>
+        </button>
+        <button type="button" class="mnav-btn" data-mnav="play">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="4" /><path d="M6 12h4M8 10v4M15 11h.01M18 13h.01" /></svg>
+          <span>Arena</span>
+        </button>
+        <button type="button" class="mnav-btn" data-mnav="shop">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L3 7v10l9 5 9-5V7l-9-5z" /><path d="M3 7l9 5 9-5M12 22V12" /></svg>
+          <span>Skins</span>
+        </button>
+        <button type="button" class="mnav-btn" data-mnav="team">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3.5V12c0 5-3.4 8.6-8 10-4.6-1.4-8-5-8-10V6.5L12 3z" /></svg>
+          <span>Team</span>
+        </button>
+        <button type="button" class="mnav-btn" data-mnav="profile">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4" /><path d="M4 20c0-4 3.6-6 8-6s8 2 8 6" /></svg>
+          <span>Profile</span>
+        </button>
+      </nav>
+    </div>
+  </div>
+
+  <!-- ====================================================================== -->
+  <!-- START / WELCOME OVERLAY                                                -->
+  <!-- ====================================================================== -->
+  <div id="overlay-start" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Start HANDZO">
+    <div class="modal-scroll-wrap">
+      <div class="modal-card modal-start">
+        <div class="start-badge hide-short">
+          <svg width="16" height="16" viewBox="0 0 40 40" fill="none"><path d="M20 3L34 8.5V19.5C34 27.8 27.6 34.4 20 37C12.4 34.4 6 27.8 6 19.5V8.5L20 3Z" fill="#0F1624" stroke="#00D4FF" stroke-width="2.5" /><path d="M22.5 10L13.5 21.5H19.5L17.5 30L26.5 18.5H20.5L22.5 10Z" fill="#F5B942" /></svg>
+          <span>HAND CRICKET &middot; FLOODLIGHT SERIES</span>
+        </div>
+        <h1 class="modal-title display-font text-gold">HANDZO</h1>
+        <p class="modal-desc clamp-2">
+          Outsmart international city squads under the floodlights. Call the toss, throw 1&ndash;6 fingers, win knockout cups, and unlock 19 hand skins.
+        </p>
+        <div class="modal-cta-grid">
+          <button type="button" id="btn-start-play" data-testid="start-button" class="btn btn-gradient btn-lg">
+            &#9654; PLAY NOW
+          </button>
+          <button type="button" id="btn-start-auth" class="btn btn-dark btn-lg">
+            LOGIN / REGISTER
+          </button>
+        </div>
+        <button type="button" id="btn-start-help" class="btn btn-ghost-cyan">
+          ? HOW TO PLAY
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ====================================================================== -->
+  <!-- GAME MENU / PAUSE OVERLAY                                              -->
+  <!-- ====================================================================== -->
+  <div id="overlay-menu" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Game Menu">
+    <div class="modal-scroll-wrap">
+      <div class="modal-card modal-menu">
+        <h2 class="modal-title display-font text-gold">GAME MENU</h2>
+        <button type="button" id="btn-menu-resume" class="btn btn-cyan btn-lg full-width">&#9654; RESUME</button>
+        <div class="menu-grid-2">
+          <button type="button" id="btn-menu-retry" class="btn btn-dark">Try Level Again</button>
+          <button type="button" id="btn-menu-help" class="btn btn-dark text-cyan">How to Play</button>
+          <button type="button" id="btn-menu-sfx" class="btn btn-dark">SFX: On</button>
+          <button type="button" id="btn-menu-bgm" class="btn btn-dark">Music: On</button>
+          <button type="button" id="btn-menu-assist" class="btn btn-dark">Assist: Off</button>
+          <button type="button" id="btn-menu-quit" class="btn btn-danger-soft">Quit to Menu</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ====================================================================== -->
+  <!-- HOW TO PLAY MODAL                                                      -->
+  <!-- ====================================================================== -->
+  <div id="overlay-help" class="modal-backdrop modal-top hidden" role="dialog" aria-modal="true" aria-label="How to Play">
+    <div class="modal-scroll-wrap">
+      <div class="modal-card modal-help">
+        <div class="modal-head-row">
+          <h2 class="modal-title display-font text-cyan">HOW TO PLAY</h2>
+          <button type="button" id="btn-help-x" class="modal-close-btn" aria-label="Close How to Play">&times;</button>
+        </div>
+        <div class="help-box">
+          <p><strong class="text-gold">1. Odd/Even Toss:</strong> Call Odd or Even, then throw 1&ndash;6 fingers. If the combined sum matches your call, choose to Bat or Bowl first!</p>
+          <p><strong class="text-emerald">2. Batting:</strong> Tap 1&ndash;6 (or press keys 1&ndash;6; <strong>6 = Thumbs Up &#128077;</strong>). If your pick differs from the rival bowler, you score those runs. If both hands match, you're <strong class="text-crimson">OUT!</strong></p>
+          <p><strong class="text-cyan">3. Bowling &amp; Chase:</strong> Match the rival's number to claim a <strong class="text-emerald">WICKET!</strong> After Innings 1, sides swap and the chaser pursues Target = Innings 1 Runs + 1.</p>
+          <p><strong class="text-gold">4. Knockout Cups, Squads &amp; Skins:</strong> Earn XP, Gold &amp; Silver Coins every match to level up your Rank, win the 3-round Floodlight Cup, complete mastery tasks, and unlock all 19 hand skins including Mythic tier!</p>
+        </div>
+        <button type="button" id="btn-help-close" class="btn btn-cyan btn-lg full-width">CLOSE</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ====================================================================== -->
+  <!-- MATCH SUMMARY MODAL (VICTORY / GAME OVER)                              -->
+  <!-- ====================================================================== -->
+  <div id="overlay-summary" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Match Summary">
+    <div class="modal-scroll-wrap">
+      <div id="summary-card-content" class="modal-card modal-summary"></div>
+    </div>
+  </div>
+
+  <!-- ====================================================================== -->
+  <!-- DEMO AUTH GATE MODAL (Login / Register / Play as Guest)                -->
+  <!-- ====================================================================== -->
+  <div id="overlay-auth" class="modal-backdrop modal-high hidden" role="dialog" aria-modal="true" aria-label="HANDZO Player Sign In">
+    <div class="modal-scroll-wrap">
+      <div id="auth-card-content" class="modal-card modal-auth"></div>
+    </div>
+  </div>
+
+  <!-- ====================================================================== -->
+  <!-- SKIN PURCHASE CONFIRMATION MODAL                                       -->
+  <!-- ====================================================================== -->
+  <div id="overlay-skin-buy" class="modal-backdrop modal-high hidden" role="dialog" aria-modal="true" aria-label="Confirm Hand Skin Purchase">
+    <div class="modal-scroll-wrap">
+      <div id="skin-buy-card-content" class="modal-card modal-skin-buy"></div>
+    </div>
+  </div>
+
+  <!-- ====================================================================== -->
+  <!-- REWARDED AD 5-SECOND COUNTDOWN MODAL                                   -->
+  <!-- ====================================================================== -->
+  <div id="overlay-ad" class="modal-backdrop modal-top hidden" role="dialog" aria-modal="true" aria-label="Stadium Sponsor Break">
+    <div class="modal-scroll-wrap">
+      <div id="ad-card-content" class="modal-card modal-ad"></div>
+    </div>
+  </div>
+
+  <!-- ====================================================================== -->
+  <!-- MYSTERY BOX OPENING & REWARD MODAL                                     -->
+  <!-- ====================================================================== -->
+  <div id="overlay-gift-crate" class="modal-backdrop modal-high hidden" role="dialog" aria-modal="true" aria-label="Mystery Box">
+    <div class="modal-scroll-wrap">
+      <div id="gift-crate-card-content" class="modal-card modal-gift-crate"></div>
+    </div>
+  </div>
+
+  <!-- ====================================================================== -->
+  <!-- LEAVE TEAM CONFIRMATION MODAL                                          -->
+  <!-- ====================================================================== -->
+  <div id="overlay-leave-team" class="modal-backdrop modal-high hidden" role="dialog" aria-modal="true" aria-label="Confirm Leave Team">
+    <div class="modal-scroll-wrap">
+      <div id="leave-team-card-content" class="modal-card"></div>
+    </div>
+  </div>
+
+  <!-- ====================================================================== -->
+  <!-- SUPABASE AUTH MODAL (Email/Password, Google OAuth, Guest, Logout)      -->
+  <!-- ====================================================================== -->
+  <div id="supabase-auth-modal" class="modal-backdrop modal-high hidden" role="dialog" aria-modal="true" aria-labelledby="sb-auth-title">
+    <div class="modal-scroll-wrap">
+      <div id="supabase-auth-card" class="modal-card modal-supabase-auth"></div>
+    </div>
+  </div>
+
+  <!-- ====================================================================== -->
+  <!-- 2-STAGE BOOT INTRO OVERLAY (Fixed Full-Screen Blocking Layer)          -->
+  <!-- Stage 1: LEVEQ TECHNOLOGY PRESENTS (./assets/images/leveq_logo.png)    -->
+  <!-- Stage 2: VYROX GAMING STUDIO (./assets/images/vyrox_logo.png)          -->
+  <!-- ====================================================================== -->
+  <div id="boot-intro-overlay" class="boot-overlay" role="dialog" aria-modal="true" aria-label="Game Startup Introduction" data-testid="boot-intro-overlay">
+    <div class="boot-bg-fx" aria-hidden="true">
+      <div class="boot-beam boot-beam-left"></div>
+      <div class="boot-beam boot-beam-right"></div>
+      <div class="boot-glint boot-glint-left"></div>
+      <div class="boot-glint boot-glint-right"></div>
+      <div class="boot-vignette"></div>
+    </div>
+
+    <!-- Stage 1: LEVEQ TECHNOLOGY PRESENTS -->
+    <div id="boot-stage-1" class="boot-stage boot-stage-1" data-testid="boot-stage-1">
+      <div class="boot-logo-stage-wrap">
+        <div class="boot-aura boot-aura-leveq" aria-hidden="true"></div>
+        <div class="boot-logo-box boot-logo-box-leveq">
+          <img id="boot-leveq-img" src="./assets/images/leveq_logo.png" alt="LEVEQ TECHNOLOGY" data-testid="leveq-boot-logo" draggable="false" />
+          <div class="boot-sheen-mask boot-sheen-leveq" aria-hidden="true">
+          </div>
+        </div>
+       
+       
+      </div>
+    </div>
+
+    <!-- Stage 2: VYROX GAMING STUDIO -->
+    <div id="boot-stage-2" class="boot-stage boot-stage-2 hidden" data-testid="boot-stage-2">
+      <div id="boot-stage-2-zoom" class="boot-zoom-wrap">
+        <div class="boot-aura boot-aura-vyrox" aria-hidden="true"></div>
+        <div class="boot-logo-box boot-logo-box-vyrox">
+          <img id="boot-vyrox-img" src="./assets/images/vyrox_logo.png" alt="VYROX GAMING STUDIO" data-testid="vyrox-boot-logo" draggable="false" />
+          <div class="boot-sheen-mask boot-sheen-vyrox" aria-hidden="true">
+            <div class="boot-sheen-bar"></div>
+          </div>
+        </div>
+        <div id="boot-vyrox-fallback" class="boot-text-fallback hidden">
+          <h1 class="display-font"><span class="text-cyan">VYROX</span> <span class="text-gold">GAMING</span></h1>
+          <p class="boot-subtitle">VYROX GAMING STUDIO</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Discreet bottom-right SKIP >> button (>= 48px tap target) -->
+    <button type="button" id="boot-skip-btn" class="boot-skip-btn" data-testid="boot-skip-button" aria-label="Skip intro sequence">
+      <span>SKIP</span>
+      <span class="boot-skip-arrows" aria-hidden="true">&gt;&gt;</span>
+    </button>
+  </div>
+</body>
+</html>
