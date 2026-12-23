@@ -7,16 +7,17 @@
 
   let hooks = null, user = null, ready = false, loading = false, loadedUid = null;
   let saveTimer = null, lastDoc = '', config = {};
-  let room = null, members = [], channel = null, ticker = null, skew = 0, ticks = 0, codeDraft = '', panelEl = null, busy = false;
+  let room = null, live = null, paid = '', members = [], channel = null, ticker = null, skew = 0, ticks = 0, codeDraft = '', panelEl = null, busy = false;
   const invite = new URLSearchParams(global.location.search).get('room');
 
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
   const ERRORS = {
     auth_required: 'Sign in first.', insufficient_funds: 'Not enough coins.', no_ticket: 'You need a Room Ticket.',
-    room_not_found: 'Room not found.', room_full: 'Room is full (10 players).', already_started: 'Auction already started.',
+    room_not_found: 'Room not found.', room_full: 'Room is full (22 players).', already_started: 'Auction already started.',
     bid_too_low: 'Bid is too low.', purse_exceeded: 'Keep 50 per empty squad slot.', lot_closed: 'Bidding closed.',
     squad_full: 'Your squad is full.', already_leading: 'You already lead this lot.', ad_limit: 'Daily ad limit reached.',
-    pick_two_captains: 'Pick two different captains.', win_locked: 'Win goal not reached.', all_owned: 'All skins owned!',
+    pick_two_captains: 'Pick two different captains.', ball_over: 'That ball is already over.',
+    not_your_turn: 'Not your turn.', draft_not_done: 'Finish the draft first.', win_locked: 'Win goal not reached.', all_owned: 'All skins owned!',
   };
   const message = (e) => ERRORS[e && e.message] || (e && e.message) || 'Network error.';
   const status = (s) => { if (hooks) hooks.status(s); };
@@ -100,7 +101,9 @@
       const res = await sb.from('auction_members').select('room_id, joined_at, auction_rooms!inner(status)')
         .eq('user_id', user.id).in('auction_rooms.status', ['lobby', 'bidding'])
         .order('joined_at', { ascending: false }).limit(1);
-      if (res.data && res.data[0]) await enter(res.data[0].room_id);
+      if (res.data && res.data[0]) return await enter(res.data[0].room_id);
+      const running = await sb.from('live_matches').select('room_id').eq('status', 'playing').limit(1);
+      if (running.data && running.data[0]) await enter(running.data[0].room_id);
     } catch (e) { hooks.toast(message(e)); }
   }
 
@@ -110,6 +113,7 @@
     channel = sb.channel(`room:${id}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'auction_rooms', filter: `id=eq.${id}` }, refresh)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'auction_members', filter: `room_id=eq.${id}` }, refresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'live_matches', filter: `room_id=eq.${id}` }, refresh)
       .subscribe();
     ticker = global.setInterval(tick, 1000);
     await refresh();
@@ -119,7 +123,7 @@
   function exit() {
     if (channel) sb.removeChannel(channel);
     global.clearInterval(ticker);
-    channel = ticker = room = null;
+    channel = ticker = room = live = null;
     members = [];
   }
 
@@ -132,23 +136,49 @@
       skew = Date.parse(data.now) - Date.now();
       room = data.room;
       members = data.members || [];
+      live = data.live || null;
+      // Reload the wallet once per finished match so a won ticket shows up.
+      const done = live && live.status === 'finished' ? `${id}:${live.seq}:${live.deadline}` : '';
+      if (done && done !== paid) { hooks.money(await call('get_state')); paid = done; hooks.render(); }
       if (room.status === 'cancelled') { exit(); hooks.toast('The host closed the room.'); }
     } catch (e) { if (e.message === 'not_member') exit(); }
     draw();
   }
 
-  const secondsLeft = () => room && room.deadline
-    ? Math.max(0, Math.ceil((Date.parse(room.deadline) - Date.now() - skew) / 1000)) : 0;
+  const secondsLeft = () => {
+    const end = live && live.status === 'playing' ? live.deadline : room && room.deadline;
+    return end ? Math.max(0, Math.ceil((Date.parse(end) - Date.now() - skew) / 1000)) : 0;
+  };
 
   async function tick() {
     if (!room || !ready) return;
     const el = panelEl && panelEl.querySelector('[data-hz-timer]');
     if (el) el.textContent = `${secondsLeft()}s`;
     ticks += 1;
-    if (room.status === 'bidding' && secondsLeft() === 0) {
-      try { await call('settle_lot', { p_room: room.id }); } catch (_) {}
+    const playing = live && live.status === 'playing';
+    const due = secondsLeft() === 0 && (playing || room.status === 'bidding');
+    if (due) {
+      try { await call(playing ? 'live_timeout' : 'settle_lot', { p_room: room.id }); } catch (_) {}
       refresh();
-    } else if (ticks % 3 === 0 && room.status !== 'done') refresh(); // fallback if realtime drops
+    } else if (playing || ticks % 3 === 0) refresh(); // fallback if realtime drops
+  }
+
+  function liveHtml(me) {
+    const name = (id) => esc((members.find((m) => m.user_id === id) || {}).name);
+    const score = `<div class="display-font" style="font-size:24px"><span class="text-gold">A ${live.runs_a}</span> &middot; <span class="text-cyan">B ${live.runs_b}</span></div>
+      <div>Innings ${live.innings} &middot; Team ${live.batting} batting &middot; ${Math.floor(live.balls / 6)}.${live.balls % 6}/${live.overs} ov &middot; ${live.wickets} wkt${live.target ? ` &middot; Target ${live.target}` : ''}</div>`;
+    const last = live.last_bat ? `<div style="display:flex;justify-content:space-around;align-items:center">
+        ${hooks.hand(live.last_bat, 'east')}<strong class="display-font" style="font-size:28px">${live.last_out ? 'OUT!' : `+${live.last_bat}`}</strong>${hooks.hand(live.last_bowl, 'west')}</div>` : '';
+    if (live.status === 'finished') {
+      const result = live.winner === 'TIE' ? 'MATCH TIED' : `TEAM ${live.winner} WINS`;
+      return `${score}${last}<div class="notice-bar notice-emerald">${result}${live.winner === me.team ? ' &middot; You won!' : ''}${live.winner !== 'TIE' && members.length >= 4 ? '<br>Winning team: +1 Room Ticket (max 2 a day)' : ''}</div>`;
+    }
+    const role = user.id === live.batter ? 'BAT' : user.id === live.bowler ? 'BOWL' : null;
+    const picks = !role ? '<div class="notice-bar notice-cyan">Watching. Your turn will come.</div>'
+      : live.picked ? '<div class="notice-bar notice-cyan">Locked in. Waiting for the other player...</div>'
+      : `<div>Your turn to <strong>${role}</strong>: pick a number</div><div style="display:flex;gap:6px;flex-wrap:wrap">
+        ${[1, 2, 3, 4, 5, 6].map((n) => button('pick', n, role === 'BAT' ? 'btn-gold' : 'btn-cyan', n)).join('')}</div>`;
+    return `${score}<div>${name(live.batter)} (bat) vs ${name(live.bowler)} (bowl) &middot; <span data-hz-timer>${secondsLeft()}s</span></div>${last}${picks}`;
   }
 
   const button = (act, label, tone, val, off) =>
@@ -158,7 +188,7 @@
     if (!ready) return '<div class="notice-bar notice-gold">ONLINE REQUIRED: sign in to play Friends Auction.</div>';
     const tickets = hooks.tickets();
     if (!room) {
-      return `<strong class="display-font" style="font-size:22px">FRIENDS AUCTION &middot; 5v5</strong>
+      return `<strong class="display-font" style="font-size:22px">FRIENDS AUCTION &middot; 2-22 PLAYERS</strong>
         <div>Room Tickets: <strong class="text-gold">${tickets}</strong></div>
         <div style="display:flex;flex-wrap:wrap;gap:8px">
           ${button('ticket', `Buy Ticket (${config.ticket_price}G)`, 'btn-gold')}
@@ -180,7 +210,7 @@
     if (room.status === 'lobby') {
       const host = room.host_id === user.id;
       const options = (pick) => members.map((m, i) => `<option value="${esc(m.user_id)}" ${i === pick ? 'selected' : ''}>${esc(m.name)}</option>`).join('');
-      return `${head}<div>${members.length}/10: ${members.map((m) => esc(m.name)).join(', ')}</div>
+      return `${head}<div>${members.length}/22: ${members.map((m) => esc(m.name)).join(', ')}</div>
         ${host ? `<label>Captain A <select class="input-field" data-hz-cap="a">${options(0)}</select></label>
           <label>Captain B <select class="input-field" data-hz-cap="b">${options(1)}</select></label>` : '<div>Waiting for the host to pick captains...</div>'}
         <div style="display:flex;gap:8px;flex-wrap:wrap">${button('invite', 'Copy Invite Link', 'btn-dark')}
@@ -191,17 +221,24 @@
       const lot = members.find((m) => m.user_id === room.lot_user) || {};
       const captain = user.id === room.captain_a ? 'A' : user.id === room.captain_b ? 'B' : null;
       const purse = captain === 'A' ? room.purse_a : room.purse_b;
-      const max = purse - (4 - members.filter((m) => m.team === captain).length) * 50;
+      const max = purse - (Math.ceil(members.length / 2) - 1 - members.filter((m) => m.team === captain).length) * 50;
       const bids = captain ? [50, 100].map((step) => {
         const amount = room.current_bid + step;
-        return button('bid', `BID ${amount}`, step === 50 ? 'btn-gold' : 'btn-cyan', amount, amount > max || room.lead_team === captain);
+        const full = members.filter((m) => m.team === captain).length >= Math.ceil(members.length / 2);
+        return button('bid', `BID ${amount}`, step === 50 ? 'btn-gold' : 'btn-cyan', amount, full || amount > max || room.lead_team === captain);
       }).join('') : '';
       return `${head}<div>On the block: <strong>${esc(lot.name)}</strong> &middot; <span data-hz-timer>${secondsLeft()}s</span></div>
         <div>${room.lead_team ? `Team ${room.lead_team} leads at ${room.current_bid}` : 'No bids yet'}</div>
         <div style="display:flex;gap:8px">${bids}</div>${teams}`;
     }
-    return `${head}<div class="notice-bar notice-emerald">Draft complete.</div>${teams}
-      <div style="display:flex;gap:8px">${me.team ? button('play', 'Play Match vs CPU', 'btn-gold') : ''}${button('exit', 'Exit Room', 'btn-dark')}</div>`;
+    const host = room.host_id === user.id;
+    const start = host
+      ? `<div style="display:flex;gap:8px;flex-wrap:wrap">${[1, 2, 5].map((n) => button('live', `${live ? 'Rematch' : 'Play Live'} ${n} Over${n > 1 ? 's' : ''}`, 'btn-gold', n)).join('')}</div>`
+      : '<div>Waiting for the host to start the live match...</div>';
+    const exitRow = `<div>${button('exit', 'Exit Room', 'btn-dark')}</div>`;
+    if (live && live.status === 'playing') return `${head}${liveHtml(me)}${teams}`;
+    if (live) return `${head}${liveHtml(me)}${teams}${start}${exitRow}`;
+    return `${head}<div class="notice-bar notice-emerald">Draft complete.</div>${teams}${start}${exitRow}`;
   }
 
   function draw() {
@@ -247,7 +284,8 @@
     else if (name === 'bid') await call('place_bid', { p_room: room.id, p_amount: Number(val) });
     else if (name === 'leave') { await call('leave_room', { p_room: room.id }); exit(); hooks.render(); }
     else if (name === 'exit') { exit(); hooks.render(); }
-    else if (name === 'play') hooks.play(members, members.find((m) => m.user_id === user.id).team, room);
+    else if (name === 'live') await call('start_live', { p_room: room.id, p_overs: Number(val) });
+    else if (name === 'pick') await call('submit_pick', { p_room: room.id, p_seq: live.seq, p_pick: Number(val) });
   }
 
   function panelListeners() {

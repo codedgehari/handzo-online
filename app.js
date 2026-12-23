@@ -2279,23 +2279,7 @@
       PROFILE_KEYS.forEach((k) => { doc[k] = acc[k]; });
       return doc;
     },
-    play: (members, myTeam, room) => {
-      const side = (t) => {
-        const captain = t === 'A' ? room.captain_a : room.captain_b;
-        const list = members.filter((m) => m.team === t)
-          .sort((a, b) => Number(b.user_id === captain) - Number(a.user_id === captain))
-          .map((m) => ({ id: m.user_id, name: m.name, careerRuns: 0, careerWickets: 0, careerMatches: 0 }));
-        while (list.length < 5) list.push({ id: `cpu_${t}${list.length}`, name: `CPU ${list.length + 1}`, careerRuns: 0, careerWickets: 0, careerMatches: 0 });
-        return { name: `Team ${t}`, tag: `T${t}`, color: t === 'A' ? '#F5B942' : '#00D4FF', players: list };
-      };
-      const mine = side(myTeam);
-      const theirs = side(myTeam === 'A' ? 'B' : 'A');
-      startNewMatch(appState.auctionMatchFormat, appState.auctionMatchDifficulty, RIVAL_TEAMS[0].id, {
-        isAuctionMatch: true,
-        auctionUserTeam: { ...mine, emblem: 'bolt', captainId: mine.players[0].id },
-        auctionRivalTeam: { ...theirs, id: 'friends', city: 'Friends', emblem: 'shield', handSkinId: 'warm_ivory', roster: theirs.players.map((p) => p.name) },
-      });
-    },
+    hand: (value, side) => renderHandSvg(value, side === 'east' ? getActiveAccount().equippedSkin : 'warm_ivory', side, side === 'east' ? '#F5B942' : '#00D4FF', 96),
   };
 
   function openSupabaseAuthModal() {
