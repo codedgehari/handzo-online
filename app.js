@@ -2279,7 +2279,9 @@
       PROFILE_KEYS.forEach((k) => { doc[k] = acc[k]; });
       return doc;
     },
-    hand: (value, side) => renderHandSvg(value, side === 'east' ? getActiveAccount().equippedSkin : 'warm_ivory', side, side === 'east' ? '#F5B942' : '#00D4FF', 96),
+    hand: (value, side, color) => renderHandSvg(value, side === 'east' ? getActiveAccount().equippedSkin : 'warm_ivory', side, color, 160),
+    emblem: (name, color, size) => renderEmblemSvg(name, color, size),
+    showLive: () => { appState.gameStatus = 'PLAYING'; appState.activeTab = 'play'; renderAll(); },
   };
 
   function openSupabaseAuthModal() {
@@ -2458,6 +2460,7 @@
 
   function startNewMatch(fmtId, diffId, rivalId, meta) {
     if (!requireOnline()) return;
+    if (Online.liveOn()) { showToast('Leave the live match screen first (Room button).'); return; }
     clearMatchTimers();
     stopAuctionTimers();
     AudioEngine.playConfirm();
@@ -4497,6 +4500,7 @@
   function renderPlay() {
     const el = document.getElementById('view-play');
     if (!el) return;
+    if (Online && Online.liveOn()) { Online.mountLive(el); return; }
     const acc = getActiveAccount();
     const m = appState.match;
 
@@ -5166,8 +5170,7 @@
   // =========================================================================
   function renderAuction() {
     const view = document.getElementById('view-auction');
-    if (Online && Online.inRoom()) view.innerHTML = '';
-    else renderAiAuction();
+    if (!(Online && Online.inRoom())) renderAiAuction();
     if (Online) Online.mountRooms(view);
   }
 
@@ -5196,7 +5199,7 @@
           </div>
           <div style="min-width:0">
             <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:4px">
-              <span class="pill pill-gold" style="font-size:10px">Offline Draft vs AI Manager &bull; Local Save</span>
+              <span class="pill pill-gold" style="font-size:10px">Draft vs AI Manager</span>
               <span class="pill pill-cyan" style="font-size:10px">${auc.status === 'complete' ? '5v5 Complete' : `Lot ${Math.min(10, auc.currentIndex + 1)} / 10`}</span>
             </div>
             <h1 class="display-font" style="margin:0;font-size:34px;text-transform:uppercase;line-height:1">Team Auction</h1>
